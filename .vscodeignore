@@ -1,0 +1,9 @@
+.vscode/**
+.vscode-test/**
+src/**
+.gitignore
+**/tsconfig.json
+**/*.map
+**/.DS_Store
+node_modules/**
+!node_modules/parse-diff/**

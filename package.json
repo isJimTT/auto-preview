@@ -1,0 +1,225 @@
+{
+  "name": "cg-reviewr",
+  "displayName": "CG Reviewer",
+  "description": "基于 `.cgrules/` 与暂存区 Diff 的智能审查。命令：审查、设置 API Key、清洗 .cgrules；husky 示例见 `examples/husky-pre-commit.sample.sh`。",
+  "version": "0.1.0",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Linters"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:cgAiReviewer.review",
+    "onCommand:cgAiReviewer.setApiKey",
+    "onCommand:cgAiReviewer.sanitizeCgrules",
+    "onCommand:cgAiReviewer.clearReview",
+    "onCommand:cgAiReviewer.goToIssue",
+    "onCommand:cgAiReviewer.dismissIssue",
+    "onCommand:cgAiReviewer.focusIssuesView"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "cgAiReviewer.review",
+        "title": "CG: 审查暂存区"
+      },
+      {
+        "command": "cgAiReviewer.setApiKey",
+        "title": "CG: 设置 API Key"
+      },
+      {
+        "command": "cgAiReviewer.sanitizeCgrules",
+        "title": "CG: 清洗 .cgrules 文档"
+      },
+      {
+        "command": "cgAiReviewer.clearReview",
+        "title": "清除审查结果",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "cgAiReviewer.goToIssue",
+        "title": "CG: 打开审查项"
+      },
+      {
+        "command": "cgAiReviewer.dismissIssue",
+        "title": "CG: 忽略审查项",
+        "icon": "$(close)"
+      },
+      {
+        "command": "cgAiReviewer.focusIssuesView",
+        "title": "CG: 打开审查侧栏",
+        "icon": "$(list-unordered)"
+      }
+    ],
+    "configuration": {
+      "title": "CG Reviewer",
+      "properties": {
+        "cgAiReviewer.provider": {
+          "type": "string",
+          "default": "openaiCompatible",
+          "enum": [
+            "openaiCompatible",
+            "anthropic"
+          ],
+          "description": "大模型提供方：OpenAI 兼容（含 OpenAI / Azure / Ollama 等）或 Anthropic"
+        },
+        "cgAiReviewer.model": {
+          "type": "string",
+          "default": "MiniMax-M2.5",
+          "description": "模型名称（DashScope 兼容模式示例：MiniMax-M2.5；亦可是 gpt-4o-mini 等）"
+        },
+        "cgAiReviewer.apiBaseUrl": {
+          "type": "string",
+          "default": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          "description": "API Base URL（阿里云 DashScope 兼容模式、OpenAI、Ollama 等，勿含 /chat/completions）"
+        },
+        "cgAiReviewer.maxTokens": {
+          "type": "number",
+          "default": 4096,
+          "minimum": 256,
+          "maximum": 128000,
+          "description": "单次请求最大输出 Token"
+        },
+        "cgAiReviewer.businessRulesGlobs": {
+          "type": "array",
+          "default": [
+            "**/.cgrules/**"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "markdownDescription": "**约定**：业务规则文档须放在**仓库根目录下的 `.cgrules/`** 内（如 `.cgrules/README.md`），与代码一并版本管理；扩展按 Glob 读取，**无需在插件内上传**。\n\n默认 Glob 为 **/.cgrules/**。审查要求至少存在一个匹配文件；若确有例外再在下方追加 Glob（不推荐）。在设置中搜索 `cgAiReviewer` 可编辑本项。"
+        },
+        "cgAiReviewer.businessRulesKeywords": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "description": "常驻业务关键词（如：订单、计费、权限），用于在「整篇业务文档」中提升与本次提交可能相关的段落排序；与路径、Diff 片段中的词叠加生效。"
+        },
+        "cgAiReviewer.contextLines": {
+          "type": "number",
+          "default": 3,
+          "minimum": 0,
+          "maximum": 12,
+          "description": "每个 Hunk 上下附带的上下文行数"
+        },
+        "cgAiReviewer.maxRuleChars": {
+          "type": "number",
+          "default": 48000,
+          "minimum": 4000,
+          "maximum": 500000,
+          "markdownDescription": "**单轮**审查时，业务规则部分允许的最大字符数；若规则总长度或「规则+Hunk」超过 `reviewPayloadSoftBudgetChars`，扩展会自动改为**多轮**调用，每轮仍带完整 Hunk，规则按 Markdown 章节分批注入，最后在本地合并 issues（不整段丢弃规则）。"
+        },
+        "cgAiReviewer.reviewPayloadSoftBudgetChars": {
+          "type": "number",
+          "default": 88000,
+          "minimum": 16000,
+          "maximum": 500000,
+          "markdownDescription": "单次请求的**软预算**（字符级近似）：`业务规则全文 + 暂存区 Hunk 文本 + 预留` 超过此值时启用**多轮审查**。可按所用模型上下文窗口调大/调小；质量优先时宁可略小以触发分批，避免网关截断。"
+        },
+        "cgAiReviewer.businessRulesBatchChars": {
+          "type": "number",
+          "default": 28000,
+          "minimum": 4000,
+          "maximum": 200000,
+          "description": "多轮审查时，每一轮注入的业务规则最大字符数（按 ##/### 章节整块打包，不在章节中间切断）"
+        },
+        "cgAiReviewer.reviewRuleBatchConcurrency": {
+          "type": "number",
+          "default": 6,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "多轮审查时并行调用模型的规则批次数；越大越快，若遇 429/限流请改为 1 或 2"
+        },
+        "cgAiReviewer.reviewHttpTimeoutMs": {
+          "type": "number",
+          "default": 600000,
+          "minimum": 30000,
+          "maximum": 1800000,
+          "description": "单次调用模型（HTTP）的最长等待时间（毫秒）。规则很大、多轮并行或网关较慢时若报超时，可调到 900000～1800000；仍失败请检查网络、代理与 API Base URL。"
+        },
+        "cgAiReviewer.cgrulesSanitizeMaxParagraphChars": {
+          "type": "number",
+          "default": 3600,
+          "minimum": 2000,
+          "maximum": 12000,
+          "description": "「清洗 .cgrules」命令：对不含 ##/### 的超大段落插入软拆分标题时的段落长度阈值（越小分章越多，利于检索与分批）"
+        },
+        "cgAiReviewer.useJsonResponseFormat": {
+          "type": "boolean",
+          "default": false,
+          "description": "对 OpenAI 兼容接口启用 response_format=json_object（DashScope 等部分网关需关闭）"
+        }
+      }
+    },
+    "configurationDefaults": {
+      "cgAiReviewer.provider": "openaiCompatible",
+      "cgAiReviewer.apiBaseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "cgAiReviewer.model": "MiniMax-M2.5",
+      "cgAiReviewer.useJsonResponseFormat": false
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "cgAiReviewer.clearReview",
+          "when": "false"
+        },
+        {
+          "command": "cgAiReviewer.goToIssue",
+          "when": "false"
+        },
+        {
+          "command": "cgAiReviewer.dismissIssue",
+          "when": "false"
+        },
+        {
+          "command": "cgAiReviewer.focusIssuesView",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "cgAiReviewer.clearReview",
+          "when": "view == cgAiReviewer.issues",
+          "group": "navigation@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "cgAiReviewer.dismissIssue",
+          "when": "view == cgAiReviewer.issues && viewItem == cgAiIssue",
+          "group": "inline@1"
+        }
+      ]
+    },
+    "views": {
+      "explorer": [
+        {
+          "id": "cgAiReviewer.issues",
+          "name": "CG 审查",
+          "visibility": "visible"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "dependencies": {
+    "parse-diff": "^0.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.5"
+  }
+}
